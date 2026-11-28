@@ -46,3 +46,8 @@ controlled ruleset transition.
 It generates a minimal synthetic workflow in a temporary local repository.
 It never mirrors this canon pack or creates a public repository. A successful
 local fixture test is not proof that a live merge queue is installed or working.
+
+Source enrollment holds a per-subject `.enroll.lock` from corpus read through
+exclusive unit creation and the atomic index update, so two local enrollments
+cannot silently lose one another's lineage. The lock is local to this checkout;
+independent clones still reconcile through normal protected Git review.
