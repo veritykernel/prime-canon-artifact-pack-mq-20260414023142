@@ -1,5 +1,7 @@
 /.github/CODEOWNERS @vk-maintainer-joeyeoj69
 /.github/workflows/publish-guard*.yml @vk-maintainer-joeyeoj69
+/.github/workflows/validate-prime-canon.yml @vk-maintainer-joeyeoj69
+/scripts/check_immutable_history.py @vk-maintainer-joeyeoj69
 /scripts/check_publish_guard_*.py @vk-maintainer-joeyeoj69
 /scripts/publish*.sh @vk-maintainer-joeyeoj69
 /scripts/publish*.py @vk-maintainer-joeyeoj69

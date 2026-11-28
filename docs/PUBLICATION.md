@@ -31,7 +31,9 @@ check reject updates or removal of previously committed immutable receipts.
 access. It checks out the protected base and exact PR head separately, verifies
 both commit IDs, and runs only the base-owned checker. The checker rejects any
 change to the publisher, guard, path verifier, checker, CODEOWNERS, or guard
-workflows, then checks the candidate's scripts for unguarded stage copies.
+workflows, then checks the candidate's scripts for unguarded stage copies. It
+also compares every immutable receipt already present on protected base to the
+candidate's bytes, independently of candidate-owned CI code.
 It never executes candidate code. The pre-existing `publish-guard-check` remains
 an additional check; its candidate-owned result alone is not an enforcement
 proof. After this workflow is installed on the default branch, require the

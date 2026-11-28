@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -73,6 +76,49 @@ class SourceEnrollmentTests(unittest.TestCase):
         ids = corpus["attributes"]["lineage"]["source_unit_refs"]
         self.assertIn(f"pc.source_unit.{SUBJECT}.0001", ids)
         self.assertIn(f"pc.source_unit.{SUBJECT}.0006", ids)
+
+    def test_symlinked_corpus_ancestor_cannot_redirect_index(self):
+        outside = self.root / "outside-corpora"
+        (self.repo / "canon" / "corpora").rename(outside)
+        (self.repo / "canon" / "corpora").symlink_to(outside, target_is_directory=True)
+        fields = self.row.split("\t")
+        fields[0] = "0006"
+        result = self.enroll(["\t".join(fields)])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((outside / SUBJECT / "index.yaml").read_bytes(), self.original_corpus)
+        self.assertFalse((self.repo / "canon" / "source_units" / SUBJECT / "unit-0006.yaml").exists())
+
+    def test_concurrent_distinct_enrollments_preserve_both_lineages(self):
+        lock_path = self.corpus.parent / ".enroll.lock"
+        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        os.fchmod(lock_fd, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        processes = []
+        try:
+            for sequence in ("0006", "0007"):
+                fields = self.row.split("\t")
+                fields[0] = sequence
+                fields[1] = f"chat://fixture#{sequence}"
+                fields[2] = sequence
+                tsv = self.root / f"source-{sequence}.tsv"
+                tsv.write_text("\n".join([self.header, "\t".join(fields)]) + "\n")
+                processes.append(subprocess.Popen(
+                    [sys.executable, str(SOURCE / "scripts" / "enroll_source_units.py"),
+                     str(self.repo), SUBJECT, str(tsv)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ))
+            time.sleep(0.2)
+            self.assertTrue(all(process.poll() is None for process in processes))
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+        for process in processes:
+            _, error = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 0, error)
+        corpus = yaml.safe_load(self.corpus.read_text())
+        ids = corpus["attributes"]["lineage"]["source_unit_refs"]
+        self.assertIn(f"pc.source_unit.{SUBJECT}.0006", ids)
+        self.assertIn(f"pc.source_unit.{SUBJECT}.0007", ids)
 
 
 if __name__ == "__main__":

@@ -167,6 +167,34 @@ class ResidualGuardTests(unittest.TestCase):
         self.assertIn("SUBJECT_SLUG", result.stderr)
         self.assertFalse(outside.exists())
 
+    def test_bootstrap_rejects_symlinked_index_and_render_leaves(self):
+        for leaf in ("index", "render"):
+            with self.subTest(leaf=leaf):
+                bootstrap = self.root / f"bootstrap-{leaf}"
+                shutil.copytree(SOURCE / "scripts", bootstrap / "scripts")
+                shutil.copytree(SOURCE / "canon", bootstrap / "canon")
+                (bootstrap / "views" / "rendered").mkdir(parents=True)
+                venv_bin = bootstrap / ".venv" / "bin"
+                venv_bin.mkdir(parents=True)
+                (venv_bin / "python3").symlink_to(sys.executable)
+                (venv_bin / "activate").write_text(
+                    f'export PATH="{Path(sys.executable).parent}:$PATH"\n')
+                sentinel = self.root / f"outside-{leaf}.txt"
+                sentinel.write_text("KEEP")
+                index = bootstrap / "canon" / "corpora" / "new-subject" / "index.yaml"
+                rendered = bootstrap / "views" / "rendered" / "new-subject.md"
+                target = index if leaf == "index" else rendered
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(sentinel)
+                result = subprocess.run(
+                    ["bash", str(bootstrap / "scripts" / "bootstrap_subject.sh"), "new-subject"],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("bootstrap destination already exists", result.stderr)
+                self.assertEqual(sentinel.read_text(), "KEEP")
+                self.assertFalse((rendered if leaf == "index" else index).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,8 @@ FROZEN_PATHS = (
     ".github/CODEOWNERS",
     ".github/workflows/publish-guard-check.yml",
     ".github/workflows/publish-guard-trusted.yml",
+    ".github/workflows/validate-prime-canon.yml",
+    "scripts/check_immutable_history.py",
     "scripts/check_publish_guard_trusted.py",
     "scripts/check_publish_guard_usage.py",
     "scripts/check_export_prep.py",
@@ -56,6 +58,30 @@ def check_candidate(base: Path, candidate: Path) -> list[str]:
                 issues.append(f"{relative}: differs from protected base")
         except (OSError, ValueError) as exc:
             issues.append(f"{relative}: {exc}")
+    base_receipts = base / "receipts" / "immutable"
+    candidate_receipts = candidate / "receipts" / "immutable"
+    if not base_receipts.is_dir() or base_receipts.is_symlink():
+        issues.append("protected base has no safe immutable receipt directory")
+    elif not candidate_receipts.is_dir() or candidate_receipts.is_symlink():
+        issues.append("candidate has no safe immutable receipt directory")
+    else:
+        for path in sorted(base_receipts.rglob("*")):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            relative = path.relative_to(base).as_posix()
+            try:
+                if bounded_regular_bytes(base, relative) != bounded_regular_bytes(candidate, relative):
+                    issues.append(f"{relative}: prior immutable receipt changed")
+            except (OSError, ValueError) as exc:
+                issues.append(f"{relative}: prior immutable receipt unsafe or missing: {exc}")
+        for path in sorted(candidate_receipts.rglob("*")):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            relative = path.relative_to(candidate).as_posix()
+            try:
+                bounded_regular_bytes(candidate, relative)
+            except (OSError, ValueError) as exc:
+                issues.append(f"{relative}: candidate immutable receipt unsafe: {exc}")
     if not issues:
         issues.extend(check(candidate))
     return issues

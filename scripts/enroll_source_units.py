@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import fcntl
 import hashlib
 import io
 import os
@@ -70,13 +71,7 @@ def sha256_text(parts):
     payload = "|".join(parts).encode("utf-8")
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
-def main():
-    repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(".").resolve()
-    subject_slug = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("SUBJECT_SLUG", "subject-0001")
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", subject_slug):
-        raise SystemExit("invalid subject slug")
-    tsv_path = Path(sys.argv[3]).absolute() if len(sys.argv) > 3 else repo / "work_orders" / subject_slug / "source-units.tsv"
-
+def _enroll_locked(repo: Path, subject_slug: str, tsv_path: Path) -> None:
     corpus_index_path = repo / "canon" / "corpora" / subject_slug / "index.yaml"
     if not corpus_index_path.exists() or corpus_index_path.is_symlink():
         raise SystemExit(f"Missing corpus index: {corpus_index_path}")
@@ -93,8 +88,17 @@ def main():
         seen_sequences.add(sequence)
         normalized_rows.append((row, sequence))
 
-    with corpus_index_path.open("r", encoding="utf-8") as fh:
-        corpus = yaml.safe_load(fh)
+    corpus_directory_fd = _open_directories(repo, ("canon", "corpora", subject_slug))
+    try:
+        fd = os.open("index.yaml", os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                     dir_fd=corpus_directory_fd)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_TSV_BYTES:
+                raise SystemExit("corpus index is not a bounded regular file")
+            corpus = yaml.safe_load(stream.read(MAX_TSV_BYTES + 1))
+    finally:
+        os.close(corpus_directory_fd)
 
     corpus_id = corpus["spec"]["corpus_id"]
     now = utc_now()
@@ -257,8 +261,7 @@ def main():
                 os.fsync(stream.fileno())
             created.append(filename)
         os.fsync(directory_fd)
-        corpus_directory_fd = os.open(corpus_index_path.parent,
-                                      os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        corpus_directory_fd = _open_directories(repo, ("canon", "corpora", subject_slug))
         temporary_name = f".index.{secrets.token_hex(12)}.tmp"
         try:
             fd = os.open(temporary_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
@@ -283,6 +286,29 @@ def main():
         raise
     finally:
         os.close(directory_fd)
+
+
+def main() -> None:
+    repo = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(".").resolve()
+    subject_slug = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("SUBJECT_SLUG", "subject-0001")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", subject_slug):
+        raise SystemExit("invalid subject slug")
+    tsv_path = Path(sys.argv[3]).absolute() if len(sys.argv) > 3 else repo / "work_orders" / subject_slug / "source-units.tsv"
+    corpus_directory_fd = _open_directories(repo, ("canon", "corpora", subject_slug))
+    try:
+        lock_fd = os.open(".enroll.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                          0o600, dir_fd=corpus_directory_fd)
+        try:
+            info = os.fstat(lock_fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_size):
+                raise SystemExit("unsafe source enrollment lock file")
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            _enroll_locked(repo, subject_slug, tsv_path)
+        finally:
+            os.close(lock_fd)
+    finally:
+        os.close(corpus_directory_fd)
 
 if __name__ == "__main__":
     main()
