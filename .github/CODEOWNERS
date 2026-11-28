@@ -1,0 +1,11 @@
+/.github/CODEOWNERS @vk-maintainer-joeyeoj69
+/.github/workflows/publish-guard*.yml @vk-maintainer-joeyeoj69
+/scripts/check_publish_guard_*.py @vk-maintainer-joeyeoj69
+/scripts/publish*.sh @vk-maintainer-joeyeoj69
+/scripts/publish*.py @vk-maintainer-joeyeoj69
+/scripts/secure_projection_path.py @vk-maintainer-joeyeoj69
+/scripts/check_export_prep.py @vk-maintainer-joeyeoj69
+/scripts/check_render_drift.py @vk-maintainer-joeyeoj69
+/scripts/promotion_preflight.py @vk-maintainer-joeyeoj69
+/scripts/render_binding.py @vk-maintainer-joeyeoj69
+/scripts/render_receipts.py @vk-maintainer-joeyeoj69
