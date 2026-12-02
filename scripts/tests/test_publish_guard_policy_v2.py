@@ -27,8 +27,8 @@ class PublishGuardPolicyV2Tests(unittest.TestCase):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, destination)
 
-    def test_unchanged_candidate_passes(self):
-        self.assertEqual(policy.check_candidate(self.base, self.candidate), [])
+    def test_unchanged_old_preflight_is_rejected(self):
+        self.assertIn("not the approved repaired digest", "\n".join(policy.check_candidate(self.base, self.candidate)))
 
     def test_only_exact_pinned_preflight_is_admitted(self):
         replacement = b"reviewed repair fixture\n"

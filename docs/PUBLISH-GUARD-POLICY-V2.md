@@ -5,8 +5,10 @@ The protected `publish-guard-trusted` check correctly rejects changes to
 Daybreak repair has SHA-256
 `c7f83625cb8e18f94e755ce668f9011baafa5b378d0b6f24646d31c63ccf0946`.
 The base-owned v2 checker runs every original frozen-file and immutable-receipt
-check. It admits only that exact replacement byte sequence, reruns the original
-usage check after admission, and preserves its own checker and workflow bytes.
+check. It requires that exact replacement byte sequence on every candidate,
+reruns the original usage check after admission, and preserves its own checker
+and workflow bytes. Unrelated PRs carrying the old verifier stay blocked after
+the v2 context becomes required, until the repair reaches protected `main`.
 It never executes code from the candidate checkout.
 
 The controlled transition is ordered:

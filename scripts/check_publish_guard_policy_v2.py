@@ -25,14 +25,16 @@ POLICY_PATHS = (
 def check_candidate(base: Path, candidate: Path) -> list[str]:
     issues = original.check_candidate(base, candidate)
 
-    if PREFLIGHT_DIFFERENCE in issues:
-        try:
-            preflight = original.bounded_regular_bytes(candidate, "scripts/promotion_preflight.py")
-        except (OSError, ValueError):
-            pass  # The original guard already reports this unsafe candidate.
-        else:
-            if hashlib.sha256(preflight).hexdigest() == APPROVED_PREFLIGHT_SHA256:
+    try:
+        preflight = original.bounded_regular_bytes(candidate, "scripts/promotion_preflight.py")
+    except (OSError, ValueError):
+        pass  # The original guard already reports this unsafe candidate.
+    else:
+        if hashlib.sha256(preflight).hexdigest() == APPROVED_PREFLIGHT_SHA256:
+            if PREFLIGHT_DIFFERENCE in issues:
                 issues.remove(PREFLIGHT_DIFFERENCE)
+        else:
+            issues.append("scripts/promotion_preflight.py: not the approved repaired digest")
 
     for relative in POLICY_PATHS:
         try:
