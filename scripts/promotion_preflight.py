@@ -13,6 +13,8 @@ import os
 import re
 import stat
 import subprocess
+import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -63,25 +65,61 @@ def _digest(raw: bytes) -> str:
 
 
 def _external_file(path: Path, repo: Path, *, root_owned: bool) -> bytes:
-    if path.is_symlink() or path.resolve().is_relative_to(repo.resolve()):
+    if not path.is_absolute() or ".." in path.parts:
         raise PromotionRejected(f"approval material must be a regular file outside the repository: {path}")
+    # macOS ships root-owned /var and /tmp aliases to /private. Accept only
+    # those fixed system aliases; every other path component stays no-follow.
+    if sys.platform == "darwin" and len(path.parts) > 1 and path.parts[1] in ("var", "tmp"):
+        alias = Path("/") / path.parts[1]
+        info = os.lstat(alias)
+        if (stat.S_ISLNK(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+                and os.readlink(alias) == f"private/{path.parts[1]}"):
+            path = Path("/private") / Path(*path.parts[1:])
+    if path.is_relative_to(repo.resolve(strict=True)):
+        raise PromotionRejected(f"approval material must be a regular file outside the repository: {path}")
+    directory_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
     try:
-        info = path.stat()
+        for component in path.parts[1:-1]:
+            next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                              dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = next_fd
+            ancestor = os.fstat(directory_fd)
+            if root_owned and (ancestor.st_uid != 0 or ancestor.st_mode & 0o022):
+                raise PromotionRejected("allowed signer ancestors must be root-owned and not group/world writable")
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=directory_fd)
     except OSError as exc:
         raise PromotionRejected(f"missing approval material: {path}") from exc
-    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
-        raise PromotionRejected(f"invalid approval material: {path}")
-    if root_owned and (info.st_uid != 0 or info.st_mode & 0o022):
-        raise PromotionRejected("allowed signers must be root-owned and not group/world writable")
-    return path.read_bytes()
+    finally:
+        os.close(directory_fd)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+            raise PromotionRejected(f"invalid approval material: {path}")
+        if root_owned and (info.st_uid != 0 or info.st_mode & 0o022):
+            raise PromotionRejected("allowed signers must be root-owned and not group/world writable")
+        raw = stream.read(MAX_FILE + 1)
+    if len(raw) > MAX_FILE:
+        raise PromotionRejected(f"oversized approval material: {path}")
+    return raw
+
+
+def _private_snapshot(directory_fd: int, name: str, raw: bytes) -> None:
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                 0o600, dir_fd=directory_fd)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def verify_approval(repo: Path, approval_path: Path, signature_path: Path,
                     signers_path: Path, expected: dict, *, root_owned: bool = True) -> tuple[str, str]:
     """Return the trusted signer and signed-byte digest after checking scope."""
     raw = _external_file(approval_path, repo, root_owned=False)
-    _external_file(signature_path, repo, root_owned=False)
-    _external_file(signers_path, repo, root_owned=root_owned)
+    signature_raw = _external_file(signature_path, repo, root_owned=False)
+    signers_raw = _external_file(signers_path, repo, root_owned=root_owned)
     try:
         approval = json.loads(raw)
     except (ValueError, UnicodeError) as exc:
@@ -100,11 +138,20 @@ def verify_approval(repo: Path, approval_path: Path, signature_path: Path,
     now = datetime.now(timezone.utc)
     if issued.tzinfo is None or expires.tzinfo is None or issued > now or expires <= now or expires - issued > timedelta(days=30):
         raise PromotionRejected("approval is stale or has an invalid validity window")
-    result = subprocess.run(
-        ["ssh-keygen", "-Y", "verify", "-f", str(signers_path), "-I", PRINCIPAL,
-         "-n", NAMESPACE, "-s", str(signature_path)],
-        input=raw, capture_output=True, check=False, timeout=10,
-    )
+    with tempfile.TemporaryDirectory(prefix="prime-approval-", dir="/tmp") as temp:
+        snapshot_dir = Path(temp)
+        directory_fd = os.open(snapshot_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            _private_snapshot(directory_fd, "signature", signature_raw)
+            _private_snapshot(directory_fd, "allowed_signers", signers_raw)
+        finally:
+            os.close(directory_fd)
+        result = subprocess.run(
+            ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(snapshot_dir / "allowed_signers"),
+             "-I", PRINCIPAL, "-n", NAMESPACE, "-s", str(snapshot_dir / "signature")],
+            input=raw, capture_output=True, check=False, timeout=10,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        )
     if result.returncode != 0:
         raise PromotionRejected("human approval signature verification failed")
     return PRINCIPAL, _digest(raw)
