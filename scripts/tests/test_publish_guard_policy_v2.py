@@ -27,7 +27,8 @@ class PublishGuardPolicyV2Tests(unittest.TestCase):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, destination)
 
-    def test_unchanged_old_preflight_is_rejected(self):
+    def test_unapproved_preflight_is_rejected(self):
+        (self.candidate / "scripts" / "promotion_preflight.py").write_bytes(b"unapproved verifier fixture\n")
         self.assertIn("not the approved repaired digest", "\n".join(policy.check_candidate(self.base, self.candidate)))
 
     def test_only_exact_pinned_preflight_is_admitted(self):
