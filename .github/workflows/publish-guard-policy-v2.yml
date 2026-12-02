@@ -30,3 +30,4 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_HEAD"
           export PYTHONDONTWRITEBYTECODE=1
           python3 trusted/scripts/check_publish_guard_policy_v2.py trusted candidate
+          printf 'verified_base=%s\nverified_head=%s\n' "$EXPECTED_BASE" "$EXPECTED_HEAD"
