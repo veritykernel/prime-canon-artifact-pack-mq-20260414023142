@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -152,6 +153,31 @@ class PromotionPreflightTests(unittest.TestCase):
         self.approval.write_text(json.dumps(body, sort_keys=True))
         with self.assertRaisesRegex(PromotionRejected, "signature verification failed"):
             self.check()
+
+    def test_path_shadow_cannot_approve_corrupt_signature(self):
+        self.make_policy_ready()
+        self.sign()
+        (self.root / "approval.json.sig").write_text("forged signature")
+        fake_bin = self.root / "fake-bin"
+        fake_bin.mkdir()
+        marker = self.root / "fake-verifier-ran"
+        fake = fake_bin / "ssh-keygen"
+        fake.write_text(f"#!/bin/sh\nprintf ran > '{marker}'\nexit 0\n")
+        fake.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": f"{fake_bin}:/usr/bin:/bin"}):
+            with self.assertRaisesRegex(PromotionRejected, "signature verification failed"):
+                self.check()
+        self.assertFalse(marker.exists())
+
+    def test_signer_symlinked_ancestor_is_rejected(self):
+        self.make_policy_ready()
+        self.sign()
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(PromotionRejected):
+            preflight(self.repo, SUBJECT, approval_path=self.approval,
+                      signature_path=self.root / "approval.json.sig",
+                      signers_path=alias / "allowed_signers", root_owned=False)
 
     def test_no_approval_fails_closed(self):
         with self.assertRaisesRegex(PromotionRejected, "external signed human approval"):

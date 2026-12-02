@@ -33,8 +33,13 @@ The reviewer must inspect the underlying evidence and exact frozen inputs,
 then sign the JSON bytes with an SSH key admitted by the external allowed
 signers file, using namespace `prime-canon-promotion-v1`. The allowed signers
 file must be outside the repository, root-owned, and not group or world
-writable. Repository contributors cannot establish reviewer authority by
-editing a checked-in identity or receipt. The operator supplies the external
+writable. Every directory from the filesystem root to that file must also be
+root-owned and not group or world writable; linked path components are rejected.
+The verifier snapshots the approval signature and signer bytes and invokes the
+system `ssh-keygen` with a minimal environment, so an inherited `PATH` cannot
+substitute an approval program. Repository contributors cannot establish
+reviewer authority by editing a checked-in identity or receipt. The operator
+supplies the external
 approval, its SSH signature, and the allowed signers path via
 `PRIME_CANON_APPROVAL`, `PRIME_CANON_APPROVAL_SIGNATURE`, and
 `PRIME_CANON_ALLOWED_SIGNERS` respectively. An absent signer configuration
