@@ -91,3 +91,5 @@ spec:
   - linked_evidence_ref=pc.evidence_link.subject-0001.0001
   deciding_surface: compiler
   override_used: false
+
+# Hosted immutable-history negative canary; close without merge.
